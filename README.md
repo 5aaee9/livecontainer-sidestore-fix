@@ -3,6 +3,14 @@
 Patches that bring BariStore's sign-in retries to SideStore, and a GitHub Actions
 workflow that builds `LiveContainer+SideStore.ipa` with them.
 
+Unofficial: not made or supported by the SideStore, LiveContainer or BariStore teams.
+The changes were written with AI help, and sign-in and refresh were tested on one iPhone.
+
+## Download
+
+Get the IPA from [Releases](https://github.com/itzzArshad/livecontainer-sidestore-fix/releases/latest)
+and install it with iLoader or BariStore, or build it yourself as described below.
+
 ## What changes
 
 - **503:** the default device string is `<Mac OS X;...>` instead of `<macOS;...>`, which Apple refuses. Old saved overrides are corrected too.
@@ -15,7 +23,7 @@ workflow that builds `LiveContainer+SideStore.ipa` with them.
 
 ## Build
 
-Push this folder to a GitHub repository, then open Actions > Build LiveContainer + SideStore.
+Fork this repository, then open Actions > Build LiveContainer + SideStore.
 The IPA is under Artifacts when the run ends.
 
 ## Licences

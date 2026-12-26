@@ -1,0 +1,37 @@
+name: Publish release
+
+# Publishes the IPA of a finished build run, so the released file is the one that was tested.
+on:
+  push:
+    branches: [main]
+    paths: ['release/release.env']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check that the build matches the published patches
+        run: |
+          cat release/release.env >> "$GITHUB_ENV"
+          . release/release.env
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
+          test "$(echo "$run" | jq -r .conclusion)" = success
+          git diff --exit-code "$(echo "$run" | jq -r .head_sha)" HEAD -- patches .github/workflows/build.yml
+      - name: Publish
+        run: |
+          gh run download "$BUILD_RUN" -n LiveContainer+SideStore -D out
+          cd out
+          sha256sum LiveContainer+SideStore.ipa | tee SHA256SUMS.txt
+          gh release create "$TAG" LiveContainer+SideStore.ipa SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "LiveContainer + SideStore sign-in fixes $TAG" \
+            --notes-file ../release/notes.md
