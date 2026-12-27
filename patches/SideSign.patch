@@ -1,3 +1,15 @@
+diff --git a/Package.swift b/Package.swift
+index 89695b6..e13001b 100644
+--- a/Package.swift
++++ b/Package.swift
+@@ -70,6 +70,7 @@ let package = Package(
+             name: "SideSignTests",
+             dependencies: [
+                 "SideSign",
++                "AnisetteKit",
+                 "CodeSignKit",
+                 "GSACryptoKit"
+             ],
 diff --git a/Sources/Anisette/RemoteAnisetteDataProvider.swift b/Sources/Anisette/RemoteAnisetteDataProvider.swift
 index 26c596a..bce4c42 100644
 --- a/Sources/Anisette/RemoteAnisetteDataProvider.swift
@@ -34,10 +46,10 @@ index 26c596a..bce4c42 100644
  
 diff --git a/Sources/Anisette/SignInFailover.swift b/Sources/Anisette/SignInFailover.swift
 new file mode 100644
-index 0000000..eec04f3
+index 0000000..3122b71
 --- /dev/null
 +++ b/Sources/Anisette/SignInFailover.swift
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,245 @@
 +//
 +//  SignInFailover.swift
 +//  SideSign
@@ -156,11 +168,20 @@ index 0000000..eec04f3
 +    public let number: Int
 +    /// The first attempt may go on with the identity that signed in last. Every other one needs a new identity.
 +    public let reusesSavedIdentity: Bool
++    /// Whether to set the new identity up with `SignInFailover.setUpSerial`.
++    public let sendsSetUpSerial: Bool
 +}
 +
 +public enum SignInFailover {
 +    /// New identities offered on each of at most two servers.
 +    public static let identitiesPerServer = 20
++
++    /// Serial number sent while a new identity is set up. Measured by Sidelight (docs/apple-changes.md) on
++    /// 26 December 2026: Apple took 43 of 43 identities set up with it and 0 of 26 without (-29004).
++    /// It is nobody's: the fourth character of a real 12-character serial is a letter.
++    public static let setUpSerial = "C02000000000"
++    /// Apple can stop taking the serial at any time. After this many refusals identities are set up without it.
++    static let refusalsWithSetUpSerial = 2
 +
 +    /// Signs in through every server and client in turn until one works.
 +    ///
@@ -178,6 +199,7 @@ index 0000000..eec04f3
 +        var refusals: [SignInClient: Int] = [:]
 +        var number = 0
 +        var mismatches = 0
++        var refusedWithSerial = 0
 +
 +        var ordered = servers
 +        if let saved, let index = ordered.firstIndex(of: saved.server) {
@@ -218,7 +240,8 @@ index 0000000..eec04f3
 +                        server: server,
 +                        client: client,
 +                        number: number,
-+                        reusesSavedIdentity: number == 1 && client == savedClient
++                        reusesSavedIdentity: number == 1 && client == savedClient,
++                        sendsSetUpSerial: refusedWithSerial < refusalsWithSetUpSerial
 +                    )
 +                    debugLog("[SignInFailover] Attempt \(number): \(server.absoluteString) as \(client.clientInfo)")
 +
@@ -234,6 +257,7 @@ index 0000000..eec04f3
 +                            throw error
 +                        case .identityMismatch:
 +                            mismatches += 1
++                            if current.sendsSetUpSerial && !current.reusesSavedIdentity { refusedWithSerial += 1 }
 +                            if mismatches >= limit { break nextClient }
 +                            continue
 +                        case .serviceUnavailable:
@@ -242,6 +266,11 @@ index 0000000..eec04f3
 +                        case .identityRefused, .other:
 +                            // A saved identity can simply be too old: make a new one before moving on.
 +                            if current.reusesSavedIdentity { continue }
++                            // Apple refused the set-up itself: once more without the serial.
++                            if current.sendsSetUpSerial, refusedSetUp(error) {
++                                refusedWithSerial = refusalsWithSetUpSerial
++                                continue
++                            }
 +                            continue nextClient
 +                        }
 +                    }
@@ -249,6 +278,15 @@ index 0000000..eec04f3
 +            }
 +        }
 +        throw lastError
++    }
++
++    private static func refusedSetUp(_ error: Error) -> Bool {
++        guard let error = error as? AnisetteKit.AnisetteError else { return false }
++        switch error {
++        case .httpError(let status, _): return (400..<500).contains(status)
++        case .invalidResponse:          return true
++        default:                        return false
++        }
 +    }
 +
 +    /// A current Mac first, then exactly what the server advertises.
@@ -339,12 +377,13 @@ index 81e54fe..969d109 100644
  import CodeSignKit
 diff --git a/Tests/SideSignTests/SignInFailoverTests.swift b/Tests/SideSignTests/SignInFailoverTests.swift
 new file mode 100644
-index 0000000..00d1f46
+index 0000000..ae3ad17
 --- /dev/null
 +++ b/Tests/SideSignTests/SignInFailoverTests.swift
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,117 @@
 +import Foundation
 +import Testing
++import AnisetteKit
 +@testable import SideSign
 +
 +@Suite("Sign-in failover")
@@ -429,6 +468,23 @@ index 0000000..00d1f46
 +        #expect(r.attempts.map(\.server) == [b, b])
 +        #expect(r.attempts.map(\.reusesSavedIdentity) == [true, false])
 +        #expect(r.attempts.map(\.client) == [mac, mac])
++    }
++
++    @Test func setUpSerialIsDroppedAfterTwoRefusals() async {
++        let r = await run([a]) { _ in self.apple(-29004) }
++        #expect(r.attempts.map(\.sendsSetUpSerial) == [true, true, false, false, false, false])
++    }
++
++    @Test func refusedSavedIdentityDoesNotCountAgainstTheSerial() async {
++        let r = await run([a], saved: (a, mac)) { _ in self.apple(-29004) }
++        #expect(r.attempts.map(\.sendsSetUpSerial) == [true, true, true, false, false, false])
++    }
++
++    @Test func refusedSetUpIsTriedAgainWithoutTheSerial() async {
++        let r = await run([a]) { $0.sendsSetUpSerial ? AnisetteKit.AnisetteError.httpError(statusCode: 401, message: "") : nil }
++        #expect(r.error == nil)
++        #expect(r.attempts.map(\.sendsSetUpSerial) == [true, false])
++        #expect(r.attempts.map(\.client) == [.currentMac, .currentMac])
 +    }
 +
 +    @Test func deadAndAndroidServersAreSkippedWithoutHidingApplesAnswer() async {

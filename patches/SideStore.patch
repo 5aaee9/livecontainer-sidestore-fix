@@ -103,7 +103,7 @@ index 161f608..b8e9788 100644
  
          let config = AnisetteConfig(
 diff --git a/SideStore/Core/Anisette/AnisetteProvider.swift b/SideStore/Core/Anisette/AnisetteProvider.swift
-index bd62860..7b5a5cc 100644
+index bd62860..b2953ff 100644
 --- a/SideStore/Core/Anisette/AnisetteProvider.swift
 +++ b/SideStore/Core/Anisette/AnisetteProvider.swift
 @@ -22,7 +22,11 @@ enum AnisetteProvider {
@@ -119,7 +119,7 @@ index bd62860..7b5a5cc 100644
          guard !servers.isEmpty else {
              throw AnisetteError.noServersConfigured
          }
-@@ -70,3 +74,72 @@ enum AnisetteProvider {
+@@ -70,3 +74,80 @@ enum AnisetteProvider {
          return anisetteData
      }
  }
@@ -167,13 +167,21 @@ index bd62860..7b5a5cc 100644
 +            savedBlob = blob
 +        }
 +
++        var headers = await config.makeRequestHeaders(client: attempt.client)
++        let signInSerial = headers.serialNumber ?? AppConstants.Anisette.defaultDeviceSerialNumber
++        if savedBlob == nil && attempt.sendsSetUpSerial && headers.serialNumber == nil {
++            headers.serialNumber = SignInFailover.setUpSerial
++        }
++
 +        provider.clearCache()
-+        let (data, newBlob) = try await provider.fetchAnisetteData(
++        var (data, newBlob) = try await provider.fetchAnisetteData(
 +            mode: .remote(server: attempt.server),
 +            identifier: identifier,
 +            existingAdiBlob: savedBlob,
-+            headers: await config.makeRequestHeaders(client: attempt.client)
++            headers: headers
 +        )
++        // Only the set-up needs the serial. Sign-in and later requests send the usual one.
++        data.serialNumber = signInSerial
 +        guard let blob = newBlob ?? savedBlob else {
 +            throw SideSign.AnisetteError.invalidAnisetteData
 +        }
