@@ -1,5 +1,10 @@
 Unofficial LiveContainer + SideStore build with automatic sign-in retries, inspired by and ported from [BariStore](https://github.com/barismd/BariStore) (MIT).
 
+**New in v1.0.1:** new identities are set up with a placeholder serial number, which [Sidelight](https://github.com/second-light/sidelight) found makes Apple refuse far fewer of them (-29004). If Apple refuses two of those, the app goes back to setting them up without it.
+
+**All fixes**
+
+- **Correct password called wrong (-20970):** sign-in names the app it comes from, which Apple now requires. This was already in v1.0.0.
 - **503:** uses a device string Apple accepts.
 - **-29004:** creates a new identity and retries, up to 40 times.
 - **Servers:** skips anisette servers that are down and tries the next one.
